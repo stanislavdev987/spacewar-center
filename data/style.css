@@ -1,0 +1,23 @@
+.status-card {
+  border-radius: 14px;
+}
+.card-value {
+  min-height: 28px;
+}
+.status-pill {
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+.status-ok {
+  color: @success_color;
+}
+.status-warning {
+  color: @warning_color;
+}
+.status-unknown {
+  color: @dim_label_color;
+}
+button {
+  min-height: 44px;
+}
