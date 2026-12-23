@@ -26,12 +26,12 @@ jobs:
         run: |
           dpkg-buildpackage -us -uc -b
           mkdir -p artifacts
-          cp ../center-spacewar_0.1.2_all.deb artifacts/
+          cp ../center-spacewar_0.2.0_all.deb artifacts/
       - name: Lintian
-        run: lintian --fail-on error artifacts/center-spacewar_0.1.2_all.deb
+        run: lintian --fail-on error artifacts/center-spacewar_0.2.0_all.deb
       - name: Install package and run entry point checks
         run: |
-          dpkg -i artifacts/center-spacewar_0.1.2_all.deb
+          dpkg -i artifacts/center-spacewar_0.2.0_all.deb
           test -x /usr/bin/spacewar-center
           python3 -m py_compile /usr/lib/spacewar-center/spacewar_center/*.py
       - name: GTK smoke test and screenshots through Xvfb

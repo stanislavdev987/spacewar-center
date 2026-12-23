@@ -35,6 +35,10 @@ def finish():
     window = app.get_active_window()
     if window and window.stack.get_visible_child_name() == "details" and not window._detail_rows:
         errors.append("details are empty")
+    if window:
+        width = window.measure(Gtk.Orientation.HORIZONTAL, -1).minimum
+        if width > 360:
+            errors.append(f"minimum width with this tab filled is {width}")
     app.quit()
     return False
 

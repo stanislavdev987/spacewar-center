@@ -18,12 +18,45 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(cards, {
             "kernel": ("7.2.9-synthetic", summary.OK), "battery": ("87%, заряжается", summary.OK),
             "modem": ("Synthetic, LTE, сигнал 71%", summary.OK), "usb": ("устройств: 1", summary.OK),
-            "memory": ("3,9 ГиБ из 7,8 ГиБ", summary.OK)})
+            "memory": ("3,9 ГиБ из 7,8 ГиБ", summary.OK), "thermal": ("до 46 °C", summary.OK)})
 
     def test_empty_snapshot_is_unknown_everywhere(self):
         for summarize in summary.CARDS.values():
             self.assertEqual(summarize({}), (summary.UNAVAILABLE, summary.UNKNOWN))
         self.assertTrue(summary.details({}))
+
+    def test_details_keep_the_same_sections_and_unique_rows(self):
+        # The page is updated in place: sections must not appear later or move.
+        full = summary.details(synthetic_snapshot())
+        self.assertEqual([name for name, _ in full], [name for name, _ in summary.details({})])
+        for _name, rows in full:
+            self.assertEqual(len(rows), len({title for title, _ in rows}))
+
+    def test_details_show_the_device_values(self):
+        sections = {name: dict(rows) for name, rows in summary.details(synthetic_snapshot())}
+        self.assertEqual(sections["Устройство"]["Работает без перезагрузки"], "1 д 2 ч 3 мин")
+        self.assertEqual(sections["Процессор"]["Ядро 7"], "2515 МГц из 2515, schedutil")
+        self.assertEqual(sections["Графика"]["Частота"], "315 МГц из 900")
+        self.assertEqual(sections["Нагрев"]["Видеочип"], "44,5 °C")
+        self.assertEqual(sections["Wi-Fi"]["Диапазон"], "5 ГГц")
+        self.assertEqual(sections["Службы"]["Звук звонков"], "не запущена")
+        self.assertEqual(sections["Камеры"]["Датчики, которые видит ядро"], "ни одного")
+        self.assertEqual(sections["Debian Spacewar"]["spacewar-hardware"], "0.1.0-1+ci51101221774")
+
+    def test_battery_capacity_and_power(self):
+        snapshot = {"battery": {"b.capacity": "50", "b.voltage_now": "4000000", "b.current_now": "-500000",
+                                "b.charge_full": "4000000", "b.charge_full_design": "4500000", "b.health": "Good"}}
+        rows = dict(dict(summary.details(snapshot))["Аккумулятор"])
+        self.assertEqual(rows["Мощность (расчёт)"], "2,0 Вт")
+        self.assertEqual(rows["Ёмкость"], "4000 из 4500 мА·ч (88%)")
+        self.assertEqual(rows["Состояние"], "хорошее")
+
+    def test_heat_is_a_warning(self):
+        self.assertEqual(summary.thermal({"thermal": [("cpu0-thermal", 81.2)]}), ("до 81 °C", summary.WARN))
+
+    def test_loading_inventory_is_not_reported_as_missing(self):
+        rows = dict(dict(summary.details({"hardware_loading": True}))["Графика"])
+        self.assertEqual(rows["Видеочип"], "читаю…")
 
     def test_modem_problems_are_warnings(self):
         self.assertEqual(summary.modem(modem("state: failed", "failed reason: sim-missing")),

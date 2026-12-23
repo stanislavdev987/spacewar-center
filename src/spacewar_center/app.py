@@ -138,6 +138,7 @@ class SpacewarWindow(Adw.ApplicationWindow):
             "modem": OverviewCard("Модем", "network-cellular-symbolic"),
             "usb": OverviewCard("USB-C", "media-removable-symbolic"),
             "memory": OverviewCard("Память", "drive-harddisk-symbolic"),
+            "thermal": OverviewCard("Нагрев", "weather-clear-symbolic"),
         }
         for index, card in enumerate(self.cards.values()):
             grid.attach(card, index % 2, index // 2, 1, 1)

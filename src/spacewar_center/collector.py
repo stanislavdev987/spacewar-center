@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 try:
@@ -167,12 +168,44 @@ def _safe_json(text: str) -> Any:
         return None
 
 
-def collect_hardware(timeout: float = 8.0) -> Any:
+def collect_hardware(timeout: float = 40.0) -> Any:
     """Read the vendor-neutral inventory utility, without private mode."""
     result = run_command(("spacewar-hardware", "--json"), timeout=timeout)
     if result.returncode not in (0, None):
         return None
     return _safe_json(result.output)
+
+
+class Cached:
+    """Load a slow value in the background and keep it for a while."""
+
+    def __init__(self, load: Callable[[], Any], ttl: float = 300.0, retry: float = 30.0,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self._load, self._ttl, self._retry, self._clock = load, ttl, retry, clock
+        self._lock = threading.Lock()
+        self._value: Any = None
+        self._stamp: float | None = None
+        self.thread: threading.Thread | None = None
+
+    def get(self) -> tuple[Any, bool]:
+        """Return (last value, whether a first load is still running)."""
+        with self._lock:
+            running = self.thread is not None and self.thread.is_alive()
+            keep = self._ttl if self._value is not None else self._retry
+            if not running and (self._stamp is None or self._clock() - self._stamp > keep):
+                self.thread = threading.Thread(target=self._work, daemon=True)
+                self.thread.start()
+                running = True
+            return self._value, running and self._value is None
+
+    def _work(self) -> None:
+        try:
+            value = self._load()
+        except Exception:
+            value = None
+        with self._lock:
+            self._value = value if value is not None else self._value
+            self._stamp = self._clock()
 
 
 def _modem_id(listing: str) -> str | None:
@@ -247,7 +280,8 @@ def _read_battery() -> dict[str, str]:
         kind = read_text(battery / "type", 128).strip()
         if kind and kind.upper() not in {"BATTERY", "UPS"}:
             continue
-        for key in ("status", "capacity", "voltage_now", "current_now", "power_now", "temp", "technology", "cycle_count"):
+        for key in ("status", "capacity", "voltage_now", "current_now", "power_now", "temp", "technology",
+                    "cycle_count", "health", "charge_full", "charge_full_design", "energy_full", "energy_full_design"):
             value = read_text(battery / key, 128).strip()
             if value:
                 values[f"{battery.name}.{key}"] = value
@@ -264,15 +298,22 @@ def _read_memory() -> dict[str, str]:
     return result
 
 
+_HARDWARE = Cached(collect_hardware)
+
+
 def collect_snapshot(include_heavy: bool = True) -> dict[str, Any]:
     """Collect standard interfaces; heavy inventory is opt-in for the Details tab."""
     if os.environ.get("SPACEWAR_CENTER_FIXTURE") == "1":
         from .fixtures import synthetic_snapshot
         return synthetic_snapshot(include_heavy)
-    hardware = collect_hardware() if include_heavy else None
+    from .device import read_system, read_thermal
+    hardware, loading = _HARDWARE.get() if include_heavy else (None, False)
     modem = collect_modem()
     return {
         "hardware": hardware,
+        "hardware_loading": loading,
+        "system": read_system() if include_heavy else None,
+        "thermal": read_thermal(),
         "modem": modem,
         "kernel": read_text("/proc/version", 4096).strip() or UNAVAILABLE,
         "battery": _read_battery(),
