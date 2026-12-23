@@ -28,7 +28,7 @@ jobs:
           mkdir -p artifacts
           cp ../center-spacewar_0.1.2_all.deb artifacts/
       - name: Lintian
-        run: lintian --no-fail-on-warnings artifacts/center-spacewar_0.1.2_all.deb
+        run: lintian --fail-on error artifacts/center-spacewar_0.1.2_all.deb
       - name: Install package and run entry point checks
         run: |
           dpkg -i artifacts/center-spacewar_0.1.2_all.deb
