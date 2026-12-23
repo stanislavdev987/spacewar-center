@@ -25,7 +25,10 @@ def check():
         assert window._refresh_source is not None, "the timer did not start"
         width = window.measure(Gtk.Orientation.HORIZONTAL, -1).minimum
         assert width <= 360, f"minimum width is {width}"
-        window.stack.set_visible_child_name(os.environ.get("SPACEWAR_CENTER_SCREENSHOT_TAB", "overview"))
+        tab = os.environ.get("SPACEWAR_CENTER_SCREENSHOT_TAB", "overview")
+        window.stack.set_visible_child_name(tab)
+        if tab == "diagnostics":
+            window.report_button.emit("clicked")
     except AssertionError as error:
         errors.append(str(error))
     return False
@@ -35,6 +38,8 @@ def finish():
     window = app.get_active_window()
     if window and window.stack.get_visible_child_name() == "details" and not window._detail_rows:
         errors.append("details are empty")
+    if window and window.stack.get_visible_child_name() == "diagnostics" and "отчёт о телефоне" not in window._last_log:
+        errors.append("the report button made no report")
     if window:
         width = window.measure(Gtk.Orientation.HORIZONTAL, -1).minimum
         if width > 360:

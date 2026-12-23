@@ -1,6 +1,7 @@
 """Turn raw snapshots into short Russian text.  No GTK, no I/O."""
 from __future__ import annotations
 
+from datetime import datetime
 import re
 from typing import Any
 
@@ -152,6 +153,32 @@ def thermal(snapshot: dict[str, Any]) -> Row:
         return UNAVAILABLE, UNKNOWN
     hottest = max(value for _name, value in zones)
     return f"до {hottest:.0f} °C", WARN if hottest >= HOT else OK
+
+
+def disk(snapshot: dict[str, Any]) -> Row:
+    state = snapshot.get("disk") or {}
+    read_only, errors = state.get("read_only"), state.get("errors")
+    if read_only is None:
+        return "Диск: нет данных", UNKNOWN
+    found = f", ошибок ext4: {errors}" if errors else ""
+    if read_only:
+        return f"Диск только для чтения{found}. Соберите отчёт.", WARN
+    return f"Диск: запись работает{found}", WARN if errors else OK
+
+
+def _when(seconds: Any) -> str:
+    return datetime.fromtimestamp(seconds).strftime("%d.%m.%Y %H:%M") if seconds else UNAVAILABLE
+
+
+def _disk_rows(snapshot: dict[str, Any]) -> list[Row]:
+    state = snapshot.get("disk") or {}
+    read_only, errors, checked = state.get("read_only"), state.get("errors"), state.get("boot_check")
+    return [
+        ("Корневой раздел", UNAVAILABLE if read_only is None else "только чтение" if read_only else "запись работает"),
+        ("Ошибки ext4", UNAVAILABLE if errors is None else str(errors)),
+        ("Последняя ошибка", "не было" if errors == 0 else _when(state.get("last_error"))),
+        ("Проверка при загрузке", UNAVAILABLE if checked is None else "включена (R3)" if checked else "не видна"),
+    ]
 
 
 CARDS = {"kernel": kernel, "battery": battery, "modem": modem, "usb": usb, "memory": memory,
@@ -307,7 +334,7 @@ def details(snapshot: dict[str, Any]) -> list[tuple[str, list[Row]]]:
     disks = [f"{x.get('model') or x.get('block')}: {_gib(x.get('capacity_bytes'))}"
              for x in part("storage").get("devices") or []]
     space = system.get("root_space") or {}
-    sections.append(("Накопитель", [
+    sections.append(("Накопитель", _disk_rows(snapshot) + [
         ("Диски", "\n".join(disks) or missing),
         ("Свободно в системе", f"{_gib(space.get('free'))} из {_gib(space.get('total'))}" if space else UNAVAILABLE),
     ]))

@@ -45,6 +45,30 @@ def _entries(path: Path, pattern: str = "*") -> list[Path]:
         return []
 
 
+def read_disk(root: Path = Path("/")) -> dict[str, Any]:
+    """State of the root filesystem.  ext4 goes read-only after an error."""
+    disk: dict[str, Any] = {"read_only": None, "errors": None, "last_error": None, "boot_check": None}
+    mounts = [line.split() for line in read_text(root / "proc/mounts", 256_000).splitlines()]
+    mounts = [row for row in mounts if len(row) >= 4 and row[1] == "/" and row[2] != "rootfs"]
+    if mounts:
+        source, _point, kind, options = mounts[-1][:4]
+        # Newer kernels keep "rw" and add "emergency_ro".
+        disk["read_only"] = bool({"ro", "emergency_ro"} & set(options.split(",")))
+        if kind == "ext4":
+            stats = root / "sys/fs/ext4" / Path(source).name
+            if not stats.is_dir():
+                # The source may be /dev/root; the phone has one ext4 volume.
+                volumes = [item for item in _entries(root / "sys/fs/ext4") if (item / "errors_count").exists()]
+                stats = volumes[0] if len(volumes) == 1 else stats
+            disk["errors"] = _int(stats / "errors_count")
+            disk["last_error"] = _int(stats / "last_error_time") or None
+    cmdline = read_text(root / "proc/cmdline", 4096)
+    if cmdline:
+        # The R3 boot image runs e2fsck before it mounts the root volume.
+        disk["boot_check"] = "spacewar.recovery=r3" in cmdline.split()
+    return disk
+
+
 def read_thermal(root: Path = Path("/")) -> list[tuple[str, float]]:
     """Thermal zones as (name, degrees Celsius); impossible readings are dropped."""
     zones = []

@@ -158,6 +158,11 @@ def redact_text(value: str) -> str:
     text = re.sub(r"(?<!\w)\+\d[\d ()-]{7,}\d(?!\w)", "<скрыто>", text)
     text = re.sub(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+", "Bearer <скрыто>", text)
     text = re.sub(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b", "<скрыто>", text)
+    text = re.sub(r"(?i)(\b(?:connection|policy: set)\s+)('[^'\n]*'|\"[^\"\n]*\")", r"\1<скрыто>", text)
+    text = re.sub(r"(?i)(\b(?:number\b\W{0,3}|tel:))\+?\d{7,}", r"\1<скрыто>", text)
+    # E-mail addresses, but not systemd units such as user@1000.service.
+    text = re.sub(r"[\w.+-]+@[A-Za-z][\w-]*(?:\.[\w-]+)*\.(?!(?:service|socket|slice|scope|timer|mount|target|device|path)\b)"
+                  r"[A-Za-z]{2,}\b", "<скрыто>", text)
     return text
 
 
@@ -301,12 +306,18 @@ def _read_memory() -> dict[str, str]:
 _HARDWARE = Cached(collect_hardware)
 
 
+def wait_for_hardware(timeout: float = 45.0) -> None:
+    thread = _HARDWARE.thread
+    if thread is not None:
+        thread.join(timeout)
+
+
 def collect_snapshot(include_heavy: bool = True) -> dict[str, Any]:
     """Collect standard interfaces; heavy inventory is opt-in for the Details tab."""
     if os.environ.get("SPACEWAR_CENTER_FIXTURE") == "1":
         from .fixtures import synthetic_snapshot
         return synthetic_snapshot(include_heavy)
-    from .device import read_system, read_thermal
+    from .device import read_disk, read_system, read_thermal
     hardware, loading = _HARDWARE.get() if include_heavy else (None, False)
     modem = collect_modem()
     return {
@@ -314,6 +325,7 @@ def collect_snapshot(include_heavy: bool = True) -> dict[str, Any]:
         "hardware_loading": loading,
         "system": read_system() if include_heavy else None,
         "thermal": read_thermal(),
+        "disk": read_disk(),
         "modem": modem,
         "kernel": read_text("/proc/version", 4096).strip() or UNAVAILABLE,
         "battery": _read_battery(),

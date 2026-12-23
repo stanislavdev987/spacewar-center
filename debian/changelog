@@ -1,3 +1,11 @@
+spacewar-center (0.3.0) unstable; urgency=medium
+
+  * Show whether the root ext4 volume went read-only, and its error count.
+  * Add a one-button text report, also as "spacewar-center --report".
+  * Hide network names, phone numbers and e-mail addresses in free text.
+
+ -- Debian-Spacewar Project <stanislavdev987@users.noreply.github.com>  Wed, 23 Dec 2026 15:00:00 +0000
+
 spacewar-center (0.2.0) unstable; urgency=medium
 
   * Details page: Debian-Spacewar package versions, processor and graphics

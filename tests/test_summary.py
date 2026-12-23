@@ -58,6 +58,14 @@ class SummaryTests(unittest.TestCase):
         rows = dict(dict(summary.details({"hardware_loading": True}))["Графика"])
         self.assertEqual(rows["Видеочип"], "читаю…")
 
+    def test_read_only_disk_is_a_warning(self):
+        state = {"read_only": True, "errors": 3, "last_error": 0, "boot_check": True}
+        text, status = summary.disk({"disk": state})
+        self.assertEqual((text, status), ("Диск только для чтения, ошибок ext4: 3. Соберите отчёт.", summary.WARN))
+        rows = dict(dict(summary.details({"disk": state}))["Накопитель"])
+        self.assertEqual(rows["Корневой раздел"], "только чтение")
+        self.assertEqual(summary.disk(synthetic_snapshot()), ("Диск: запись работает", summary.OK))
+
     def test_modem_problems_are_warnings(self):
         self.assertEqual(summary.modem(modem("state: failed", "failed reason: sim-missing")),
                          ("ошибка: нет SIM-карты", summary.WARN))

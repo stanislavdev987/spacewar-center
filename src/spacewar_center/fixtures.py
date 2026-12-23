@@ -60,6 +60,7 @@ def synthetic_snapshot(include_heavy: bool = True) -> dict:
         "system": SYNTHETIC_SYSTEM if include_heavy else None,
         "thermal": [("cpu0-thermal", 46.0), ("gpuss0-thermal", 44.5), ("mdmss0-thermal", 41.0),
                     ("pm7325-thermal", 39.0)],
+        "disk": {"read_only": False, "errors": 0, "last_error": None, "boot_check": True},
         "modem": {"listing": "/org/freedesktop/ModemManager1/Modem/7", "id": "7", "details": SYNTHETIC_MODEM},
         "kernel": "Linux version 7.2.9-synthetic (test)",
         "battery": {"battery.capacity": "87", "battery.status": "Charging", "battery.voltage_now": "4210000",
