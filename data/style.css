@@ -16,8 +16,8 @@
   color: @warning_color;
 }
 .status-unknown {
-  color: @dim_label_color;
+  color: alpha(currentColor, 0.7);
 }
-button {
+.content button {
   min-height: 44px;
 }

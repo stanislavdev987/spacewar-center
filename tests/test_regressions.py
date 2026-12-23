@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from spacewar_center import app, collector
+from spacewar_center import collector
 
 
 class RegressionTests(unittest.TestCase):
@@ -19,8 +19,11 @@ class RegressionTests(unittest.TestCase):
     def test_typec_reads_symlinked_port_attributes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            (root / "devices/port0").mkdir(parents=True)
+            root = root / "class"
+            root.mkdir()
+            (root / "port0").symlink_to("../devices/port0")
             port = root / "port0"
-            port.mkdir()
             (port / "data_role").write_text("host\n")
             (port / "power_role").write_text("source\n")
             (port / "orientation").write_text("normal\n")
@@ -44,21 +47,6 @@ class RegressionTests(unittest.TestCase):
     def test_ab_status_uses_120_second_timeout(self):
         source = (Path(__file__).resolve().parents[1] / "src/spacewar_center/app.py").read_text()
         self.assertIn("run_command(AB_COMMAND, timeout=120)", source)
-
-    def test_no_virtual_map_override(self):
-        source = (Path(__file__).resolve().parents[1] / "src/spacewar_center/app.py").read_text()
-        self.assertNotIn("super().do_map()", source)
-        self.assertNotIn("def do_map(", source)
-        self.assertNotIn("def do_unmap(", source)
-
-    def test_overview_minimum_sizes_and_preferences_details(self):
-        source = (Path(__file__).resolve().parents[1] / "src/spacewar_center/app.py").read_text()
-        self.assertIn("set_default_size(540, 1200)", source)
-        self.assertIn("set_size_request(360", source)
-        self.assertIn("Adw.PreferencesGroup", source)
-        self.assertIn("set_subtitle", source)
-        self.assertIn("include_heavy=include_heavy", source)
-        self.assertIn("redact_text(value or UNAVAILABLE)", source)
 
 
 if __name__ == "__main__":

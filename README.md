@@ -12,7 +12,7 @@
 dpkg-buildpackage -us -uc
 ```
 
-Результат: `spacewar-center_0.1.0_all.deb`.
+Результат: `center-spacewar_0.1.2_all.deb`.
 
 ## Безопасность
 

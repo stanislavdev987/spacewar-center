@@ -26,12 +26,12 @@ jobs:
         run: |
           dpkg-buildpackage -us -uc -b
           mkdir -p artifacts
-          cp ../spacewar-center_0.1.0_all.deb artifacts/
+          cp ../center-spacewar_0.1.2_all.deb artifacts/
       - name: Lintian
-        run: lintian --no-fail-on-warnings artifacts/spacewar-center_0.1.0_all.deb
+        run: lintian --no-fail-on-warnings artifacts/center-spacewar_0.1.2_all.deb
       - name: Install package and run entry point checks
         run: |
-          dpkg -i artifacts/spacewar-center_0.1.0_all.deb
+          dpkg -i artifacts/center-spacewar_0.1.2_all.deb
           test -x /usr/bin/spacewar-center
           python3 -m py_compile /usr/lib/spacewar-center/spacewar_center/*.py
       - name: GTK smoke test and screenshots through Xvfb
@@ -63,12 +63,12 @@ jobs:
       - name: Remove package
         if: always()
         run: |
-          dpkg --purge spacewar-center || true
+          dpkg --purge center-spacewar || true
           test ! -e /usr/bin/spacewar-center
       - name: Upload package and screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: spacewar-center-0.1.0-artifacts
+          name: spacewar-center-artifacts
           path: artifacts/
           if-no-files-found: warn

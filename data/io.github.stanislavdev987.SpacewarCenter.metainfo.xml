@@ -7,12 +7,12 @@
     <p>Локальный read-only центр аппаратной информации и диагностики Debian-Spacewar.</p>
     <p>Данные не отправляются в сеть. Диагностические логи очищаются от личных идентификаторов.</p>
   </description>
-  <launchable type="desktop-id">spacewar-center.desktop</launchable>
+  <launchable type="desktop-id">io.github.stanislavdev987.SpacewarCenter.desktop</launchable>
   <developer id="io.github.stanislavdev987"><name>Debian-Spacewar Project</name></developer>
   <provides><binary>spacewar-center</binary></provides>
   <categories><category>System</category><category>Monitor</category></categories>
   <content_rating type="oars-1.1"/>
   <metadata_license>MIT</metadata_license>
   <project_license>MIT</project_license>
-  <releases><release version="0.1.0" date="2026-12-22"/></releases>
+  <releases><release version="0.1.2" date="2026-12-23"/><release version="0.1.0" date="2026-12-22"/></releases>
 </component>

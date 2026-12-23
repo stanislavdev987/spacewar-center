@@ -125,7 +125,7 @@ def _replace_key_value(text: str) -> str:
     )
     pattern = re.compile(
         rf"(?i)(\b(?:{sensitive})\b\s*(?:[:=]|=>)\s*)"
-        r"(" + r"\"[^\"]*\"|'[^']*'|Bearer\s+[^\s,;\]\)]+|[^\s,;\]\)]+)" + r")"
+        r"(\"[^\"]*\"|'[^']*'|Bearer\s+[^\s,;\]\)]+|[^\s,;\]\)]+)"
     )
     return pattern.sub(r"\1<скрыто>", text)
 
@@ -150,14 +150,16 @@ def redact_text(value: str) -> str:
     text = re.sub(r"(?i)(?<![0-9a-f])(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}(?![0-9a-f])", "<скрыто>", text)
     # IPv4 and IPv6 literals. Require at least four IPv6 groups so 01:02:03 remains.
     text = re.sub(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])", "<скрыто>", text)
+    text = re.sub(r"(?i)(?<![0-9a-f])(?:[0-9a-f]{1,4}:){1,7}:[0-9a-f:]*(?![0-9a-f])", "<скрыто>", text)
     text = re.sub(r"(?i)(?<![0-9a-f])(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}(?![0-9a-f])", "<скрыто>", text)
-    text = re.sub(r"(?i)(?<![0-9a-f])[0-9a-f]{1,4}::[0-9a-f:]+(?![0-9a-f])", "<скрыто>", text)
     # Long numeric identifiers cover IMEI/IMSI/ICCID; own: handles shorter numbers.
     text = re.sub(r"(?<!\d)\d{14,20}(?!\d)", "<скрыто>", text)
     text = re.sub(r"(?<!\w)\+\d[\d ()-]{7,}\d(?!\w)", "<скрыто>", text)
     text = re.sub(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+", "Bearer <скрыто>", text)
     text = re.sub(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b", "<скрыто>", text)
     return text
+
+
 def _safe_json(text: str) -> Any:
     try:
         return json.loads(text)
@@ -219,10 +221,19 @@ def _read_typec(root: str | Path = "/sys/class/typec") -> dict[str, dict[str, st
     return rows or UNAVAILABLE
 
 
+def _typec_text() -> str:
+    ports = _read_typec()
+    if isinstance(ports, str):
+        return ports
+    return "\n".join(f"{name}/{key}: {value}" for name, values in ports.items() for key, value in values.items())
+
+
 def _read_usb() -> dict[str, Any]:
     """Collect a compact USB role/device summary for the overview."""
     devices = run_command(("lsusb",), timeout=6.0)
     return {"typec": _read_typec(), "devices": devices.text if devices.available else UNAVAILABLE}
+
+
 def _read_battery() -> dict[str, str]:
     values: dict[str, str] = {}
     root = Path("/sys/class/power_supply")
@@ -256,15 +267,8 @@ def _read_memory() -> dict[str, str]:
 def collect_snapshot(include_heavy: bool = True) -> dict[str, Any]:
     """Collect standard interfaces; heavy inventory is opt-in for the Details tab."""
     if os.environ.get("SPACEWAR_CENTER_FIXTURE") == "1":
-        from .fixtures import SYNTHETIC_HARDWARE
-        return {
-            "hardware": SYNTHETIC_HARDWARE if include_heavy else None,
-            "modem": {"listing": "synthetic modem", "id": "7", "details": "operator: Test; network: LTE; signal: -70 dBm"},
-            "kernel": "Linux synthetic-spacewar 7.2.9-spacewar-test",
-            "battery": {"BAT0.capacity": "87%", "BAT0.status": "Charging"},
-            "memory": {"MemTotal": "8192000 kB", "MemAvailable": "4096000 kB"},
-            "usb": {"typec": {"port0": {"data_role": "host", "power_role": "source", "orientation": "normal"}}, "devices": "Bus 001 Device 002 synthetic USB"},
-        }
+        from .fixtures import synthetic_snapshot
+        return synthetic_snapshot(include_heavy)
     hardware = collect_hardware() if include_heavy else None
     modem = collect_modem()
     return {
@@ -275,6 +279,8 @@ def collect_snapshot(include_heavy: bool = True) -> dict[str, Any]:
         "memory": _read_memory(),
         "usb": _read_usb(),
     }
+
+
 def _journal(topic: str) -> str:
     """Read the whole current boot, filter it, then keep the last 400 lines."""
     args: tuple[str, ...] = ("journalctl", "-b", "-k", "--no-pager") if topic == "USB и звук" else ("journalctl", "-b", "--no-pager")
@@ -291,6 +297,8 @@ def _journal(topic: str) -> str:
     if keywords:
         lines = [line for line in lines if any(word in line.lower() for word in keywords)]
     return "\n".join(lines[-400:]) if lines else UNAVAILABLE
+
+
 def diagnostic_sections(topic: str) -> list[tuple[str, str]]:
     """Collect selected diagnostics.  Every item is read-only and redacted."""
     allowed = {"USB и звук", "Модем и звонки", "Загрузка", "Всё"}
@@ -302,7 +310,7 @@ def diagnostic_sections(topic: str) -> list[tuple[str, str]]:
 
     if topic in {"USB и звук", "Всё"}:
         add("USB (lsusb)", run_command(("lsusb",), timeout=6).text)
-        add("USB-C (/sys/class/typec)", _read_typec())
+        add("USB-C (/sys/class/typec)", _typec_text())
         add("ALSA (/proc/asound/cards)", read_text("/proc/asound/cards", 32_000) or UNAVAILABLE)
     if topic in {"Модем и звонки", "Всё"}:
         modem = collect_modem()
@@ -377,10 +385,3 @@ def flatten(value: Any, prefix: str = "") -> list[tuple[str, str]]:
         rows.append((prefix, str(value) if value not in (None, "") else UNAVAILABLE))
     return rows
 
-
-def display_value(value: Any) -> str:
-    if value is None or value == "":
-        return UNAVAILABLE
-    if isinstance(value, (dict, list, tuple)):
-        return "; ".join(f"{key}: {display_value(item)}" for key, item in flatten(value))
-    return str(value)

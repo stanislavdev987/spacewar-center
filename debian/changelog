@@ -1,3 +1,15 @@
+spacewar-center (0.1.2) unstable; urgency=medium
+
+  * Show the window and refresh the overview without changing tabs.
+  * Fix the invalid pattern that broke every page and log.
+  * Hide whole IPv6 addresses; keep the time in logs.
+  * Report a failed modem as a problem; show short Russian summaries.
+  * Fit into 360 pixels.
+  * Name the package center-spacewar: "spacewar-*" is reserved for packages
+    from the signed Debian-Spacewar repository.
+
+ -- Debian-Spacewar Project <stanislavdev987@users.noreply.github.com>  Wed, 23 Dec 2026 01:10:00 +0000
+
 spacewar-center (0.1.0) unstable; urgency=medium
 
   * Initial read-only GTK 4/libadwaita hardware center for Spacewar.
