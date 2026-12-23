@@ -1,0 +1,16 @@
+Source: spacewar-center
+Section: utils
+Priority: optional
+Maintainer: Debian-Spacewar Project <stanislavdev987@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13), python3
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: center-spacewar
+Architecture: all
+Depends: python3, python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1
+Recommends: spacewar-hardware, modemmanager, usbutils
+Description: read-only hardware center for Nothing Phone (1)
+ Spacewar Центр is a native GTK 4/libadwaita read-only dashboard for
+ Debian-Spacewar on Nothing Phone (1).  It reads standard local interfaces and
+ never uploads diagnostic data.

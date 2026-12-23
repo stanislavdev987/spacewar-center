@@ -1,0 +1,14 @@
+#!/usr/bin/make -f
+%:
+	dh $@
+
+override_dh_auto_build:
+
+override_dh_auto_install:
+	install -d debian/center-spacewar/usr/lib/spacewar-center/spacewar_center
+	cp -a src/spacewar_center/*.py debian/center-spacewar/usr/lib/spacewar-center/spacewar_center/
+	install -D -m 0755 src/main.py debian/center-spacewar/usr/bin/spacewar-center
+	install -D -m 0644 data/style.css debian/center-spacewar/usr/share/spacewar-center/style.css
+	install -D -m 0644 data/io.github.stanislavdev987.SpacewarCenter.desktop debian/center-spacewar/usr/share/applications/io.github.stanislavdev987.SpacewarCenter.desktop
+	install -D -m 0644 data/io.github.stanislavdev987.SpacewarCenter.svg debian/center-spacewar/usr/share/icons/hicolor/scalable/apps/io.github.stanislavdev987.SpacewarCenter.svg
+	install -D -m 0644 data/io.github.stanislavdev987.SpacewarCenter.metainfo.xml debian/center-spacewar/usr/share/metainfo/io.github.stanislavdev987.SpacewarCenter.metainfo.xml
