@@ -23,6 +23,7 @@ from .collector import (
     format_diagnostics,
     run_command,
     save_log,
+    redact_text,
 )
 
 
@@ -59,7 +60,7 @@ class OverviewCard(Gtk.Frame):
         self.set_child(box)
 
     def update(self, value: str, status: str) -> None:
-        self.value_label.set_text(value or UNAVAILABLE)
+        self.value_label.set_text(redact_text(value or UNAVAILABLE))
         self.status_label.set_text(status)
         for css in ("status-ok", "status-warning", "status-unknown"):
             self.status_label.remove_css_class(css)
@@ -71,13 +72,16 @@ class SpacewarWindow(Adw.ApplicationWindow):
         super().__init__(application=application)
         self.set_title("Spacewar Центр")
         self.set_default_size(540, 1200)
-        self.set_size_request(320, 480)
+        self.set_size_request(360, 480)
         self._refresh_source: int | None = None
         self._refresh_running = False
         self._snapshot: dict[str, Any] = {}
         self._last_log = ""
         self._build_ui()
         self.connect("notify::mapped", self._mapped_changed)
+        self.stack.connect("notify::visible-child", self._visible_page_changed)
+        self._detail_groups: dict[str, Adw.PreferencesGroup] = {}
+        self._detail_rows: dict[str, Adw.ActionRow] = {}
 
     def _build_ui(self) -> None:
         toolbar = Adw.ToolbarView()
@@ -220,19 +224,14 @@ class SpacewarWindow(Adw.ApplicationWindow):
         else:
             self._stop_refresh()
 
-    def do_map(self) -> None:  # noqa: N802 - GTK virtual method
-        super().do_map()
-        self._start_refresh()
-
-    def do_unmap(self) -> None:  # noqa: N802 - GTK virtual method
-        self._stop_refresh()
-        super().do_unmap()
+    def _visible_page_changed(self, *_args: Any) -> None:
+        if self.get_mapped():
+            self._refresh_snapshot()
 
     def _start_refresh(self) -> None:
         if self._refresh_source is None:
             self._refresh_snapshot()
             self._refresh_source = GLib.timeout_add_seconds(5, self._refresh_tick)
-
     def _stop_refresh(self) -> None:
         if self._refresh_source is not None:
             GLib.source_remove(self._refresh_source)
@@ -249,19 +248,20 @@ class SpacewarWindow(Adw.ApplicationWindow):
         if self._refresh_running:
             return
         self._refresh_running = True
+        include_heavy = self.stack.get_visible_child_name() == "details"
         def worker() -> None:
             try:
-                snapshot = collect_snapshot()
+                snapshot = collect_snapshot(include_heavy=include_heavy)
             except Exception:
                 snapshot = {}
             GLib.idle_add(self._snapshot_ready, snapshot)
         threading.Thread(target=worker, daemon=True).start()
-
     def _snapshot_ready(self, snapshot: dict[str, Any]) -> bool:
         self._refresh_running = False
         self._snapshot = snapshot
         self._update_overview(snapshot)
-        self._update_details(snapshot)
+        if snapshot.get("hardware") is not None:
+            self._update_details(snapshot)
         return False
 
     @staticmethod
@@ -281,59 +281,101 @@ class SpacewarWindow(Adw.ApplicationWindow):
                     return found
         return None
 
+    @staticmethod
+    def _memory_summary(memory: Any) -> str:
+        if not isinstance(memory, dict):
+            return UNAVAILABLE
+        def kib(key: str) -> int | None:
+            value = str(memory.get(key, "")).split()[0] if memory.get(key) else ""
+            try:
+                return int(value)
+            except (TypeError, ValueError):
+                return None
+        total, available = kib("MemTotal"), kib("MemAvailable")
+        if total is None or available is None:
+            return UNAVAILABLE
+        used = max(0, total - available)
+        return f"занято {used // 1024} MiB / всего {total // 1024} MiB"
+
+    @staticmethod
+    def _modem_summary(modem: Any) -> str:
+        if not isinstance(modem, dict):
+            return UNAVAILABLE
+        text = redact_text(str(modem.get("details") or modem.get("listing") or ""))
+        lines = []
+        wanted = ("operator", "network", "signal", "rsrp", "rssi", "access technology")
+        for line in text.splitlines():
+            if any(word in line.lower() for word in wanted):
+                lines.append(line.strip())
+        return "; ".join(lines[:4]) or UNAVAILABLE
+
     def _update_overview(self, snapshot: dict[str, Any]) -> None:
-        hardware = snapshot.get("hardware")
-        kernel = str(snapshot.get("kernel") or "")
+        kernel = redact_text(str(snapshot.get("kernel") or ""))
         self.cards["kernel"].update(kernel or UNAVAILABLE, "в порядке" if kernel else "нет данных")
         battery = snapshot.get("battery") or {}
-        battery_value = "; ".join(f"{key.split('.', 1)[-1]}: {value}" for key, value in battery.items())
-        has_capacity = isinstance(battery, dict) and any(str(key).endswith(".capacity") for key in battery)
-        battery_status = "в порядке" if has_capacity else ("внимание" if battery_value else "нет данных")
-        self.cards["battery"].update(battery_value or UNAVAILABLE, battery_status)
-        modem = snapshot.get("modem") or {}
-        modem_value = modem.get("details") or modem.get("listing") if isinstance(modem, dict) else ""
-        modem_status = "в порядке" if isinstance(modem, dict) and modem.get("details") else ("внимание" if modem_value else "нет данных")
-        self.cards["modem"].update(str(modem_value or UNAVAILABLE), modem_status)
-        typec = Path("/sys/class/typec")
-        self.cards["usb"].update("USB-C обнаружен" if typec.exists() else UNAVAILABLE, "в порядке" if typec.exists() else "нет данных")
-        memory = snapshot.get("memory") or {}
-        memory_value = memory.get("MemTotal", "") if isinstance(memory, dict) else ""
-        has_memory = isinstance(memory, dict) and bool(memory.get("MemTotal"))
-        memory_status = "в порядке" if has_memory and memory.get("MemAvailable") else ("внимание" if memory_value else "нет данных")
-        self.cards["memory"].update(str(memory_value or UNAVAILABLE), memory_status)
-
+        capacity = next((value for key, value in battery.items() if str(key).endswith(".capacity")), None) if isinstance(battery, dict) else None
+        status = next((value for key, value in battery.items() if str(key).endswith(".status")), None) if isinstance(battery, dict) else None
+        battery_value = f"{capacity or UNAVAILABLE}; {status or UNAVAILABLE}"
+        self.cards["battery"].update(battery_value, "в порядке" if capacity else ("внимание" if status else "нет данных"))
+        modem = snapshot.get("modem")
+        modem_value = self._modem_summary(modem)
+        modem_ok = isinstance(modem, dict) and bool(modem.get("details"))
+        modem_present = isinstance(modem, dict) and bool(modem)
+        self.cards["modem"].update(modem_value, "в порядке" if modem_ok else ("внимание" if modem_present else "нет данных"))
+        usb = snapshot.get("usb") or {}
+        typec = usb.get("typec") if isinstance(usb, dict) else None
+        devices = usb.get("devices") if isinstance(usb, dict) else None
+        roles = []
+        if isinstance(typec, dict):
+            for port, values in typec.items():
+                if isinstance(values, dict):
+                    role = "/".join(str(values.get(key)) for key in ("data_role", "power_role") if values.get(key))
+                    if role:
+                        roles.append(f"{port}: {role}")
+        device_count = len([line for line in str(devices or "").splitlines() if line.strip() and line.strip() != UNAVAILABLE])
+        usb_value = f"роль: {', '.join(roles) or UNAVAILABLE}; устройств: {device_count}"
+        self.cards["usb"].update(usb_value, "в порядке" if roles or device_count else "нет данных")
+        memory_value = self._memory_summary(snapshot.get("memory"))
+        self.cards["memory"].update(memory_value, "в порядке" if memory_value != UNAVAILABLE else "нет данных")
     def _update_details(self, snapshot: dict[str, Any]) -> None:
-        while (child := self.details_box.get_first_child()) is not None:
-            self.details_box.remove(child)
-        rows: list[tuple[str, str]] = []
+        grouped: dict[str, list[tuple[str, str]]] = {}
         for section, value in snapshot.items():
-            rows.extend(flatten(value, section))
-        if not rows:
-            rows = [("Система", UNAVAILABLE)]
-        icons = {
-            "kernel": "computer-symbolic",
-            "hardware": "computer-symbolic",
-            "modem": "network-cellular-symbolic",
-            "battery": "battery-full-symbolic",
-            "memory": "memory-symbolic",
-        }
-        for key, value in rows:
-            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-            row.set_hexpand(True)
-            icon = Gtk.Image.new_from_icon_name(icons.get(key.split(".", 1)[0], "view-more-symbolic"))
-            icon.set_pixel_size(20)
-            row.append(icon)
-            name = Gtk.Label(label=self._human_name(key))
-            name.set_xalign(0)
-            name.set_wrap(True)
-            name.set_hexpand(True)
-            val = Gtk.Label(label=display_value(value))
-            val.set_xalign(1)
-            val.set_wrap(True)
-            row.append(name)
-            row.append(val)
-            self.details_box.append(row)
-
+            if section == "hardware" and value is None:
+                continue
+            grouped[section] = flatten(value, section)
+        if not grouped:
+            grouped = {"system": [("system", UNAVAILABLE)]}
+        order = list(grouped)
+        for section in order:
+            group = self._detail_groups.get(section)
+            if group is None:
+                group = Adw.PreferencesGroup()
+                group.set_title(self._human_name(section))
+                self._detail_groups[section] = group
+                self.details_box.append(group)
+            active_keys: set[str] = set()
+            for key, value in grouped[section]:
+                row_key = f"{section}:{key}"
+                active_keys.add(row_key)
+                row = self._detail_rows.get(row_key)
+                if row is None:
+                    row = Adw.ActionRow()
+                    row.set_title(self._human_name(key))
+                    row.set_activatable(False)
+                    row.set_subtitle_selectable(True)
+                    self._detail_rows[row_key] = row
+                    group.add(row)
+                row.set_title(self._human_name(key))
+                row.set_subtitle(redact_text(display_value(value)))
+                row.set_visible(True)
+            for row_key, row in self._detail_rows.items():
+                if row_key.startswith(f"{section}:") and row_key not in active_keys:
+                    row.set_visible(False)
+        for section, group in self._detail_groups.items():
+            if section not in grouped:
+                group.set_visible(False)
+            else:
+                group.set_visible(True)
     @staticmethod
     def _human_name(key: str) -> str:
         names = {
@@ -350,7 +392,7 @@ class SpacewarWindow(Adw.ApplicationWindow):
         self.slot_button.set_sensitive(False)
         self.slot_result.set_text("Ожидание подтверждения pkexec…")
         def worker() -> None:
-            result = run_command(AB_COMMAND, timeout=30)
+            result = run_command(AB_COMMAND, timeout=120)
             GLib.idle_add(self._ab_ready, result.text)
         threading.Thread(target=worker, daemon=True).start()
 

@@ -116,50 +116,48 @@ def read_text(path: str | Path, limit: int = 256_000) -> str:
 
 
 def _replace_key_value(text: str) -> str:
-    # Delimiters intentionally include common journal/config formats.  Values
-    # end at whitespace or a punctuation separator so surrounding diagnostics
-    # remain useful.
+    """Replace labelled private values while preserving labels."""
     sensitive = (
         r"imei|imsi|iccid|msisdn|phone(?:\s*number)?|telephone|mobile\s*number|"
         r"mac(?:\s*address)?|bssid|ip(?:v4|v6)?(?:\s*address)?|serial(?:[_\s]*number)?|"
         r"ssid|essid|wifi(?:\s*name)?|network(?:\s*name)?|token|password|secret|"
-        r"authorization|bearer"
+        r"authorization|bearer|own"
     )
     pattern = re.compile(
-        rf"(?i)(\b(?:{sensitive})\b\s*(?:[:=]|=>)\s*)(\"[^\"]*\"|'[^']*'|Bearer\s+[^\s,;\]\)]+|[^\s,;\]\)]+)"
+        rf"(?i)(\b(?:{sensitive})\b\s*(?:[:=]|=>)\s*)"
+        r"(" + r"\"[^\"]*\"|'[^']*'|Bearer\s+[^\s,;\]\)]+|[^\s,;\]\)]+)" + r")"
     )
     return pattern.sub(r"\1<скрыто>", text)
 
 
 def redact_text(value: str) -> str:
-    """Remove identifiers and network secrets from diagnostics.
-
-    Redaction is intentionally conservative: values are replaced even when a
-    caller did not know their exact format.  This function is applied to every
-    section immediately before display and save.
-    """
+    """Remove identifiers from both displayed diagnostics and saved logs."""
     text = _replace_key_value(str(value))
-    # Explicit quoted ESSID/Wi-Fi forms not covered by the generic key matcher.
-    text = re.sub(r"(?i)(ESSID\s*:\s*)\"[^\"]*\"", r"\1<скрыто>", text)
-    text = re.sub(r"(?i)(SSID\s+)(?:\"[^\"]*\"|[^\s]+)", r"\1<скрыто>", text)
-    # MAC addresses, including the compact form often used by ModemManager.
+    # ModemManager has several forms which are not key=value pairs.
+    text = re.sub(
+        r"(?i)(['\"]?ssid['\"]?\s+value\s+|access\s+point\s+|(?<!\w)ssid\s+)"
+        r"(['\"][^'\"]*['\"]|[^\s,;\]\)]+)",
+        r"\1<скрыто>",
+        text,
+    )
+    text = re.sub(
+        r"(?i)(device\s+id(?:\s*[:=]\s*|\s+))([^\s,;\]\)]+)",
+        r"\1<скрыто>",
+        text,
+    )
+    # MAC addresses, including compact output from ModemManager.
     text = re.sub(r"(?i)(?<![0-9a-f])(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}(?![0-9a-f])", "<скрыто>", text)
     text = re.sub(r"(?i)(?<![0-9a-f])(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}(?![0-9a-f])", "<скрыто>", text)
-    # IPv4 and ordinary IPv6 literals.  A key/value pass above already catches
-    # them when labelled, while these forms protect raw network command output.
+    # IPv4 and IPv6 literals. Require at least four IPv6 groups so 01:02:03 remains.
     text = re.sub(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])", "<скрыто>", text)
-    text = re.sub(r"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{1,4}:){2,7}[0-9A-Fa-f]{1,4}(?![0-9A-Fa-f:])", "<скрыто>", text)
-    # Long numeric identifiers cover IMEI/IMSI/ICCID in unlabelled output;
-    # ordinary counters and timestamps are shorter and remain visible.
+    text = re.sub(r"(?i)(?<![0-9a-f])(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}(?![0-9a-f])", "<скрыто>", text)
+    text = re.sub(r"(?i)(?<![0-9a-f])[0-9a-f]{1,4}::[0-9a-f:]+(?![0-9a-f])", "<скрыто>", text)
+    # Long numeric identifiers cover IMEI/IMSI/ICCID; own: handles shorter numbers.
     text = re.sub(r"(?<!\d)\d{14,20}(?!\d)", "<скрыто>", text)
-    # Phone-number forms that include separators and a leading plus.
     text = re.sub(r"(?<!\w)\+\d[\d ()-]{7,}\d(?!\w)", "<скрыто>", text)
-    # Bearer credentials and JWT-like opaque tokens, even when not key=value.
     text = re.sub(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+", "Bearer <скрыто>", text)
     text = re.sub(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b", "<скрыто>", text)
     return text
-
-
 def _safe_json(text: str) -> Any:
     try:
         return json.loads(text)
@@ -198,22 +196,33 @@ def collect_modem(timeout: float = 8.0) -> dict[str, Any] | None:
     }
 
 
-def _read_typec() -> str:
-    root = Path("/sys/class/typec")
-    if not root.exists():
+def _read_typec(root: str | Path = "/sys/class/typec") -> dict[str, dict[str, str]] | str:
+    """Read role attributes directly from every Type-C port symlink."""
+    base = Path(root)
+    if not base.exists():
         return UNAVAILABLE
-    rows: list[str] = []
+    rows: dict[str, dict[str, str]] = {}
     try:
-        paths = sorted(path for path in root.rglob("*") if path.is_file())
+        entries = sorted(base.iterdir(), key=lambda item: item.name)
     except OSError:
         return UNAVAILABLE
-    for path in paths[:300]:
-        value = read_text(path, 4096).strip()
-        if value:
-            rows.append(f"{path.relative_to(root)}: {value}")
-    return "\n".join(rows) if rows else UNAVAILABLE
+    for port in entries:
+        if not (port.is_dir() or port.is_symlink()):
+            continue
+        values: dict[str, str] = {}
+        for attribute in ("data_role", "power_role", "orientation"):
+            value = read_text(port / attribute, 4096).strip()
+            if value:
+                values[attribute] = value
+        if values:
+            rows[port.name] = values
+    return rows or UNAVAILABLE
 
 
+def _read_usb() -> dict[str, Any]:
+    """Collect a compact USB role/device summary for the overview."""
+    devices = run_command(("lsusb",), timeout=6.0)
+    return {"typec": _read_typec(), "devices": devices.text if devices.available else UNAVAILABLE}
 def _read_battery() -> dict[str, str]:
     values: dict[str, str] = {}
     root = Path("/sys/class/power_supply")
@@ -244,8 +253,19 @@ def _read_memory() -> dict[str, str]:
     return result
 
 
-def collect_snapshot() -> dict[str, Any]:
-    hardware = collect_hardware()
+def collect_snapshot(include_heavy: bool = True) -> dict[str, Any]:
+    """Collect standard interfaces; heavy inventory is opt-in for the Details tab."""
+    if os.environ.get("SPACEWAR_CENTER_FIXTURE") == "1":
+        from .fixtures import SYNTHETIC_HARDWARE
+        return {
+            "hardware": SYNTHETIC_HARDWARE if include_heavy else None,
+            "modem": {"listing": "synthetic modem", "id": "7", "details": "operator: Test; network: LTE; signal: -70 dBm"},
+            "kernel": "Linux synthetic-spacewar 7.2.9-spacewar-test",
+            "battery": {"BAT0.capacity": "87%", "BAT0.status": "Charging"},
+            "memory": {"MemTotal": "8192000 kB", "MemAvailable": "4096000 kB"},
+            "usb": {"typec": {"port0": {"data_role": "host", "power_role": "source", "orientation": "normal"}}, "devices": "Bus 001 Device 002 synthetic USB"},
+        }
+    hardware = collect_hardware() if include_heavy else None
     modem = collect_modem()
     return {
         "hardware": hardware,
@@ -253,11 +273,12 @@ def collect_snapshot() -> dict[str, Any]:
         "kernel": read_text("/proc/version", 4096).strip() or UNAVAILABLE,
         "battery": _read_battery(),
         "memory": _read_memory(),
+        "usb": _read_usb(),
     }
-
-
 def _journal(topic: str) -> str:
-    result = run_command(("journalctl", "-b", "--no-pager", "-n", "400"), timeout=10.0)
+    """Read the whole current boot, filter it, then keep the last 400 lines."""
+    args: tuple[str, ...] = ("journalctl", "-b", "-k", "--no-pager") if topic == "USB и звук" else ("journalctl", "-b", "--no-pager")
+    result = run_command(args, timeout=120.0)
     if not result.output.strip():
         return result.text
     keywords = {
@@ -266,12 +287,10 @@ def _journal(topic: str) -> str:
         "Загрузка": ("boot", "systemd", "spacewar", "kernel", "slot", "initramfs"),
         "Всё": (),
     }[topic]
-    if not keywords:
-        return result.output
-    lines = [line for line in result.output.splitlines() if any(word in line.lower() for word in keywords)]
-    return "\n".join(lines) if lines else UNAVAILABLE
-
-
+    lines = result.output.splitlines()
+    if keywords:
+        lines = [line for line in lines if any(word in line.lower() for word in keywords)]
+    return "\n".join(lines[-400:]) if lines else UNAVAILABLE
 def diagnostic_sections(topic: str) -> list[tuple[str, str]]:
     """Collect selected diagnostics.  Every item is read-only and redacted."""
     allowed = {"USB и звук", "Модем и звонки", "Загрузка", "Всё"}

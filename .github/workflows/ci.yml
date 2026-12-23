@@ -18,7 +18,7 @@ jobs:
       - name: Install build and test dependencies
         run: |
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            debhelper dpkg-dev lintian python3 python3-gi \
+            build-essential debhelper dpkg-dev lintian python3 python3-gi \
             gir1.2-gtk-4.0 gir1.2-adw-1 xvfb dbus-x11 x11-utils imagemagick
       - name: Unit tests
         run: python3 -m unittest discover -s tests -v
@@ -41,20 +41,24 @@ jobs:
           xvfb_pid=$!
           trap 'kill "$xvfb_pid" || true' EXIT
           export DISPLAY=:99
-          dbus-run-session -- python3 tests/screenshot_smoke.py &
-          app_pid=$!
-          sleep 4
-          xwd -root -display :99 -silent -out artifacts/screenshots/spacewar-center.xwd
-          convert artifacts/screenshots/spacewar-center.xwd artifacts/screenshots/spacewar-center.png
-          wait "$app_pid"
+          for tab in overview details diagnostics; do
+            SPACEWAR_CENTER_SCREENSHOT_TAB="$tab" dbus-run-session -- python3 tests/screenshot_smoke.py &
+            app_pid=$!
+            sleep 4
+            xwd -root -display :99 -silent -out "artifacts/screenshots/spacewar-center-540x1200-$tab.xwd"
+            convert "artifacts/screenshots/spacewar-center-540x1200-$tab.xwd" "artifacts/screenshots/spacewar-center-540x1200-$tab.png"
+            wait "$app_pid"
+          done
           Xvfb :98 -screen 0 360x720x24 -nolisten tcp >/tmp/xvfb-small.log 2>&1 &
           small_pid=$!
-          DISPLAY=:98 dbus-run-session -- python3 tests/screenshot_smoke.py &
-          small_app_pid=$!
-          sleep 4
-          DISPLAY=:98 xwd -root -display :98 -silent -out artifacts/screenshots/spacewar-center-360x720.xwd
-          convert artifacts/screenshots/spacewar-center-360x720.xwd artifacts/screenshots/spacewar-center-360x720.png
-          wait "$small_app_pid" || true
+          for tab in overview details diagnostics; do
+            DISPLAY=:98 SPACEWAR_CENTER_SCREENSHOT_TAB="$tab" dbus-run-session -- python3 tests/screenshot_smoke.py &
+            small_app_pid=$!
+            sleep 4
+            DISPLAY=:98 xwd -root -display :98 -silent -out "artifacts/screenshots/spacewar-center-360x720-$tab.xwd"
+            convert "artifacts/screenshots/spacewar-center-360x720-$tab.xwd" "artifacts/screenshots/spacewar-center-360x720-$tab.png"
+            wait "$small_app_pid"
+          done
           kill "$small_pid" || true
       - name: Remove package
         if: always()
