@@ -23,7 +23,8 @@ from .collector import (
     save_log,
     redact_text,
 )
-from .summary import CARDS, OK, WARN, details
+from .report import full_report
+from .summary import CARDS, OK, WARN, details, disk
 
 
 class OverviewCard(Gtk.Frame):
@@ -91,6 +92,10 @@ class SpacewarWindow(Adw.ApplicationWindow):
         toolbar = Adw.ToolbarView()
         header = Adw.HeaderBar()
         header.set_title_widget(Adw.WindowTitle(title="Spacewar Центр", subtitle="Nothing Phone (1)"))
+        self.report_button = Gtk.Button(label="Отчёт")
+        self.report_button.set_tooltip_text("Собрать всю диагностику и скопировать")
+        self.report_button.connect("clicked", self._make_report)
+        header.pack_start(self.report_button)
         toolbar.add_top_bar(header)
 
         self.stack = Adw.ViewStack()
@@ -107,7 +112,9 @@ class SpacewarWindow(Adw.ApplicationWindow):
         switcher.set_stack(self.stack)
         switcher.set_reveal(True)
         toolbar.add_bottom_bar(switcher)
-        self.set_content(toolbar)
+        self.toasts = Adw.ToastOverlay()
+        self.toasts.set_child(toolbar)
+        self.set_content(self.toasts)
         self._load_css()
 
     @staticmethod
@@ -125,11 +132,11 @@ class SpacewarWindow(Adw.ApplicationWindow):
 
     def _build_overview(self) -> Gtk.Widget:
         scroll, content = self._scroll_box()
-        intro = Gtk.Label(label="Состояние системы и доступные аппаратные данные")
-        intro.set_xalign(0)
-        intro.set_wrap(True)
-        intro.add_css_class("dim-label")
-        content.append(intro)
+        self.disk_label = Gtk.Label(label="Диск: проверяю…")
+        self.disk_label.set_xalign(0)
+        self.disk_label.set_wrap(True)
+        self.disk_label.add_css_class("heading")
+        content.append(self.disk_label)
         grid = Gtk.Grid(column_spacing=10, row_spacing=10)
         grid.set_column_homogeneous(True)
         self.cards: dict[str, OverviewCard] = {
@@ -138,6 +145,7 @@ class SpacewarWindow(Adw.ApplicationWindow):
             "modem": OverviewCard("Модем", "network-cellular-symbolic"),
             "usb": OverviewCard("USB-C", "media-removable-symbolic"),
             "memory": OverviewCard("Память", "drive-harddisk-symbolic"),
+            "thermal": OverviewCard("Нагрев", "weather-clear-symbolic"),
         }
         for index, card in enumerate(self.cards.values()):
             grid.attach(card, index % 2, index // 2, 1, 1)
@@ -270,6 +278,11 @@ class SpacewarWindow(Adw.ApplicationWindow):
         return False
 
     def _update_overview(self, snapshot: dict[str, Any]) -> None:
+        text, status = disk(snapshot)
+        self.disk_label.set_text(text)
+        for css in ("status-ok", "status-warning", "status-unknown"):
+            self.disk_label.remove_css_class(css)
+        self.disk_label.add_css_class({OK: "status-ok", WARN: "status-warning"}.get(status, "status-unknown"))
         for name, summarize in CARDS.items():
             self.cards[name].update(*summarize(snapshot))
 
@@ -330,6 +343,26 @@ class SpacewarWindow(Adw.ApplicationWindow):
         self.save_button.set_sensitive(bool(text))
         self.copy_button.set_sensitive(bool(text))
         self.log_status.set_text("Лог собран, личные данные скрыты")
+        return False
+
+    def _make_report(self, _button: Gtk.Button) -> None:
+        self.report_button.set_sensitive(False)
+        self.report_button.set_label("Собираю…")
+        def worker() -> None:
+            try:
+                text = full_report()
+            except Exception as exc:
+                text = redact_text(f"Не удалось собрать отчёт: {type(exc).__name__}: {exc}")
+            GLib.idle_add(self._report_ready, text)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _report_ready(self, text: str) -> bool:
+        self.report_button.set_sensitive(True)
+        self.report_button.set_label("Отчёт")
+        self._log_ready(text)
+        self._copy_log(self.copy_button)
+        self.log_status.set_text("Отчёт скопирован; перед отправкой просмотрите его")
+        self.toasts.add_toast(Adw.Toast(title="Отчёт скопирован"))
         return False
 
     def _save_log(self, _button: Gtk.Button) -> None:

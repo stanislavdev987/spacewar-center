@@ -29,6 +29,16 @@ class CollectorTests(unittest.TestCase):
         self.assertFalse(result.available)
         self.assertIn("нет данных", result.text)
 
+    def test_tools_in_sbin_are_found(self):
+        def which(program, path=None):
+            return f"/usr/sbin/{program}" if path else None
+        with patch("spacewar_center.collector.shutil.which", side_effect=which), \
+                patch("spacewar_center.collector.subprocess.run") as run:
+            run.return_value.returncode, run.return_value.stdout, run.return_value.stderr = 0, "ok", ""
+            result = run_command(("iw", "dev"))
+        self.assertEqual(run.call_args.args[0], ["/usr/sbin/iw", "dev"])
+        self.assertEqual(result.command, ("iw", "dev"))
+
     def test_flatten_handles_nested_inventory(self):
         rows = flatten({"cpu": {"cores": 8}, "empty": None})
         self.assertIn(("cpu.cores", "8"), rows)

@@ -1,3 +1,31 @@
+spacewar-center (0.3.1) unstable; urgency=medium
+
+  * Find tools in /usr/sbin, such as iw, so Wi-Fi details are not empty.
+  * Say in every journal section of the report when the journal is limited.
+  * Depend on adwaita-icon-theme for the icons.
+  * Hide names with apostrophes, Bluetooth device and host names, Russian phone
+    numbers without "+" and credentials inside addresses.
+
+ -- Debian-Spacewar Project <stanislavdev987@users.noreply.github.com>  Thu, 24 Dec 2026 07:45:00 +0000
+
+spacewar-center (0.3.0) unstable; urgency=medium
+
+  * Show whether the root ext4 volume went read-only, and its error count.
+  * Add a one-button text report, also as "spacewar-center --report".
+  * Hide network names, phone numbers and e-mail addresses in free text.
+
+ -- Debian-Spacewar Project <stanislavdev987@users.noreply.github.com>  Wed, 23 Dec 2026 15:00:00 +0000
+
+spacewar-center (0.2.0) unstable; urgency=medium
+
+  * Details page: Debian-Spacewar package versions, processor and graphics
+    frequencies, temperatures, battery health and charging, memory and disk
+    space, Wi-Fi, Bluetooth, cameras, coprocessors and services.
+  * Add a temperature card to the overview.
+  * Read the hardware inventory in the background and keep it for 5 minutes.
+
+ -- Debian-Spacewar Project <stanislavdev987@users.noreply.github.com>  Wed, 23 Dec 2026 09:30:00 +0000
+
 spacewar-center (0.1.2) unstable; urgency=medium
 
   * Show the window and refresh the overview without changing tabs.

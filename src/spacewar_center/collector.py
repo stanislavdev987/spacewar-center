@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 try:
@@ -47,9 +48,17 @@ class CommandResult:
         return UNAVAILABLE
 
 
+# Debian keeps tools such as iw here, outside an ordinary user's PATH.
+SBIN = "/usr/sbin:/sbin"
+
+
+def find_program(program: str) -> str | None:
+    return shutil.which(program) or shutil.which(program, path=SBIN)
+
+
 def command_available(program: str) -> bool:
     """Return whether *program* can be executed without invoking a shell."""
-    return shutil.which(program) is not None
+    return find_program(program) is not None
 
 
 def run_command(args: Sequence[str], timeout: float = 6.0) -> CommandResult:
@@ -61,11 +70,12 @@ def run_command(args: Sequence[str], timeout: float = 6.0) -> CommandResult:
     argv = tuple(str(arg) for arg in args)
     if not argv or not argv[0]:
         return CommandResult(argv, error=UNAVAILABLE, available=False)
-    if not command_available(argv[0]):
+    program = find_program(argv[0])
+    if program is None:
         return CommandResult(argv, error=UNAVAILABLE, available=False)
     try:
         completed = subprocess.run(
-            list(argv),
+            [program, *argv[1:]],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -115,31 +125,53 @@ def read_text(path: str | Path, limit: int = 256_000) -> str:
         return ""
 
 
+# A quoted value may itself hold quotes ('Stas's Home'), so it ends at the last
+# quote that is not followed by a letter; an unclosed one runs to the line's end.
+_QUOTED = r"""'[^\n]*'(?!\w)|"[^\n]*"(?!\w)|['"][^\n]*"""
+
+
 def _replace_key_value(text: str) -> str:
     """Replace labelled private values while preserving labels."""
     sensitive = (
         r"imei|imsi|iccid|msisdn|phone(?:\s*number)?|telephone|mobile\s*number|"
         r"mac(?:\s*address)?|bssid|ip(?:v4|v6)?(?:\s*address)?|serial(?:[_\s]*number)?|"
-        r"ssid|essid|wifi(?:\s*name)?|network(?:\s*name)?|token|password|secret|"
-        r"authorization|bearer|own"
+        r"(?:[a-z]+_)?(?:token|password|secret|api_?key)|authorization|bearer|own"
     )
     pattern = re.compile(
-        rf"(?i)(\b(?:{sensitive})\b\s*(?:[:=]|=>)\s*)"
-        r"(\"[^\"]*\"|'[^']*'|Bearer\s+[^\s,;\]\)]+|[^\s,;\]\)]+)"
+        rf"(?i)(\b(?:{sensitive})\b[\"']?\s*(?:[:=]|=>)\s*)"
+        rf"(?!<скрыто>)({_QUOTED}|Bearer\s+[^\s,;\]\)]+|[^\s,;\]\)]+)"
     )
     return pattern.sub(r"\1<скрыто>", text)
 
 
+def _replace_names(text: str) -> str:
+    """Hide network, device and host names, which may contain spaces."""
+    rules = (
+        # SSID and access points: quoted, or everything up to a comma.
+        rf"(?i)((?<!\w)['\"]?(?:e?ssid|access[ \t]+point)['\"]?(?:[ \t]+value)?(?:[ \t]*(?:=>|[:=])[ \t]*|[ \t]+))"
+        rf"({_QUOTED}|[^,;\n]+)",
+        rf"(?i)(\b(?:wi-?fi(?:[ \t]*name)?|network(?:[ \t]*name)?|device[ \t]+name)[ \t]*(?:=>|[:=])[ \t]*)"
+        rf"({_QUOTED}|[^,;\n]+)",
+        # NetworkManager quotes connection names.
+        rf"(?i)(\b(?:connection|policy:[ \t]*set|\bname=)[ \t]*)({_QUOTED})",
+        r"(system-connections/)([^\n]*?(?=\.nmconnection))",
+        # Bluetooth: "Connected device Stas AirPods Pro".
+        r"(?i)(\b(?:connected|disconnected|paired)[ \t]+device\b:?[ \t]+)([^\n]+)",
+        r"(?i)(\bhost[ \t]?name\b(?:[ \t]+(?:set|changed|updated))?(?:[ \t]+(?:to|is|from)\b|[ \t]*[:=])[ \t]*)([^\n]+)",
+    )
+    for rule in rules:
+        text = re.sub(rule, r"\1<скрыто>", text)
+    return text
+
+
 def redact_text(value: str) -> str:
     """Remove identifiers from both displayed diagnostics and saved logs."""
-    text = _replace_key_value(str(value))
-    # ModemManager has several forms which are not key=value pairs.
-    text = re.sub(
-        r"(?i)(['\"]?ssid['\"]?\s+value\s+|access\s+point\s+|(?<!\w)ssid\s+)"
-        r"(['\"][^'\"]*['\"]|[^\s,;\]\)]+)",
-        r"\1<скрыто>",
-        text,
-    )
+    text = str(value)
+    # Credentials inside addresses: https://user:pass@host and ?access_token=...
+    text = re.sub(r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s'\"/]+@", r"\1<скрыто>@", text)
+    text = re.sub(r"(?i)([?&#][\w.-]*(?:token|key|secret|password|passwd|pwd|auth|signature|sig|code|session)[\w.-]*=)"
+                  r"[^&\s'\"#]+", r"\1<скрыто>", text)
+    text = _replace_key_value(_replace_names(text))
     text = re.sub(
         r"(?i)(device\s+id(?:\s*[:=]\s*|\s+))([^\s,;\]\)]+)",
         r"\1<скрыто>",
@@ -152,11 +184,20 @@ def redact_text(value: str) -> str:
     text = re.sub(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])", "<скрыто>", text)
     text = re.sub(r"(?i)(?<![0-9a-f])(?:[0-9a-f]{1,4}:){1,7}:[0-9a-f:]*(?![0-9a-f])", "<скрыто>", text)
     text = re.sub(r"(?i)(?<![0-9a-f])(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}(?![0-9a-f])", "<скрыто>", text)
+    # The same addresses in the underscore form of PipeWire and BlueZ names.
+    text = re.sub(r"(?i)(?<![0-9a-f])(?:[0-9a-f]{2}_){5}[0-9a-f]{2}(?![0-9a-f])", "<скрыто>", text)
+    text = re.sub(r"(\bDevice[ \t]+<скрыто>[ \t]+)[^\n]+", r"\1<скрыто>", text)
+    # Russian numbers without "+": 79161234567, 8 (916) 123-45-67.
+    text = re.sub(r"(?<![\w.])[78][ -]?\(?\d{3}\)?[ -]?\d{3}[ -]?\d{2}[ -]?\d{2}(?!\w)", "<скрыто>", text)
     # Long numeric identifiers cover IMEI/IMSI/ICCID; own: handles shorter numbers.
     text = re.sub(r"(?<!\d)\d{14,20}(?!\d)", "<скрыто>", text)
     text = re.sub(r"(?<!\w)\+\d[\d ()-]{7,}\d(?!\w)", "<скрыто>", text)
     text = re.sub(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+", "Bearer <скрыто>", text)
     text = re.sub(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b", "<скрыто>", text)
+    text = re.sub(r"(?i)(\b(?:number\b\W{0,3}|tel:))\+?\d{7,}", r"\1<скрыто>", text)
+    # E-mail addresses, but not systemd units such as user@1000.service.
+    text = re.sub(r"[\w.+-]+@[A-Za-z][\w-]*(?:\.[\w-]+)*\.(?!(?:service|socket|slice|scope|timer|mount|target|device|path)\b)"
+                  r"[A-Za-z]{2,}\b", "<скрыто>", text)
     return text
 
 
@@ -167,12 +208,44 @@ def _safe_json(text: str) -> Any:
         return None
 
 
-def collect_hardware(timeout: float = 8.0) -> Any:
+def collect_hardware(timeout: float = 40.0) -> Any:
     """Read the vendor-neutral inventory utility, without private mode."""
     result = run_command(("spacewar-hardware", "--json"), timeout=timeout)
     if result.returncode not in (0, None):
         return None
     return _safe_json(result.output)
+
+
+class Cached:
+    """Load a slow value in the background and keep it for a while."""
+
+    def __init__(self, load: Callable[[], Any], ttl: float = 300.0, retry: float = 30.0,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self._load, self._ttl, self._retry, self._clock = load, ttl, retry, clock
+        self._lock = threading.Lock()
+        self._value: Any = None
+        self._stamp: float | None = None
+        self.thread: threading.Thread | None = None
+
+    def get(self) -> tuple[Any, bool]:
+        """Return (last value, whether a first load is still running)."""
+        with self._lock:
+            running = self.thread is not None and self.thread.is_alive()
+            keep = self._ttl if self._value is not None else self._retry
+            if not running and (self._stamp is None or self._clock() - self._stamp > keep):
+                self.thread = threading.Thread(target=self._work, daemon=True)
+                self.thread.start()
+                running = True
+            return self._value, running and self._value is None
+
+    def _work(self) -> None:
+        try:
+            value = self._load()
+        except Exception:
+            value = None
+        with self._lock:
+            self._value = value if value is not None else self._value
+            self._stamp = self._clock()
 
 
 def _modem_id(listing: str) -> str | None:
@@ -247,7 +320,8 @@ def _read_battery() -> dict[str, str]:
         kind = read_text(battery / "type", 128).strip()
         if kind and kind.upper() not in {"BATTERY", "UPS"}:
             continue
-        for key in ("status", "capacity", "voltage_now", "current_now", "power_now", "temp", "technology", "cycle_count"):
+        for key in ("status", "capacity", "voltage_now", "current_now", "power_now", "temp", "technology",
+                    "cycle_count", "health", "charge_full", "charge_full_design", "energy_full", "energy_full_design"):
             value = read_text(battery / key, 128).strip()
             if value:
                 values[f"{battery.name}.{key}"] = value
@@ -264,15 +338,29 @@ def _read_memory() -> dict[str, str]:
     return result
 
 
+_HARDWARE = Cached(collect_hardware)
+
+
+def wait_for_hardware(timeout: float = 45.0) -> None:
+    thread = _HARDWARE.thread
+    if thread is not None:
+        thread.join(timeout)
+
+
 def collect_snapshot(include_heavy: bool = True) -> dict[str, Any]:
     """Collect standard interfaces; heavy inventory is opt-in for the Details tab."""
     if os.environ.get("SPACEWAR_CENTER_FIXTURE") == "1":
         from .fixtures import synthetic_snapshot
         return synthetic_snapshot(include_heavy)
-    hardware = collect_hardware() if include_heavy else None
+    from .device import read_disk, read_system, read_thermal
+    hardware, loading = _HARDWARE.get() if include_heavy else (None, False)
     modem = collect_modem()
     return {
         "hardware": hardware,
+        "hardware_loading": loading,
+        "system": read_system() if include_heavy else None,
+        "thermal": read_thermal(),
+        "disk": read_disk(),
         "modem": modem,
         "kernel": read_text("/proc/version", 4096).strip() or UNAVAILABLE,
         "battery": _read_battery(),
