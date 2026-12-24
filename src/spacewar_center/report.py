@@ -21,6 +21,13 @@ TOPICS = (
 JOURNAL = ("journalctl", "--no-pager", "--no-hostname")
 
 Run = Callable[..., Any]
+NO_RESULT = "команда недоступна или не ответила"
+
+
+def _journal_note(result: Any) -> str:
+    if "not seeing messages" in result.error or "insufficient permissions" in result.error:
+        return "Системный журнал виден не полностью: запустите sudo spacewar-center --report\n"
+    return ""
 
 
 def _tail(lines: list[str], limit: int) -> str:
@@ -39,16 +46,13 @@ def build_report(snapshot: dict[str, Any], run: Run | None = None) -> str:
     def command(title: str, args: tuple[str, ...], limit: int = 150, match: re.Pattern | None = None) -> None:
         result = run(args, timeout=120.0)
         if not result.available:
-            add(title, "команда недоступна или не ответила")
+            add(title, NO_RESULT)
             return
         found = [line for line in result.output.splitlines() if match is None or match.search(line)]
         if result.returncode not in (0, None) and not found:
-            add(title, "команда завершилась с ошибкой")
+            add(title, _journal_note(result) + "команда завершилась с ошибкой")
             return
-        note = ""
-        if "not seeing messages" in result.error:
-            note = "Системный журнал виден не полностью: запустите sudo spacewar-center --report\n"
-        add(title, note + _tail(found, limit))
+        add(title, _journal_note(result) + _tail(found, limit))
 
     add("Диск: коротко", summary.disk(snapshot)[0])
     for section, rows in summary.details(snapshot):
@@ -59,7 +63,8 @@ def build_report(snapshot: dict[str, Any], run: Run | None = None) -> str:
     command("Ошибки прошлой загрузки", (*JOURNAL, "-b", "-1", "-p", "err"), 60)
     boot = run((*JOURNAL, "-b"), timeout=120.0)
     for title, pattern in TOPICS:
-        add(title, _tail([line for line in boot.output.splitlines() if pattern.search(line)], 100))
+        found = [line for line in boot.output.splitlines() if pattern.search(line)]
+        add(title, _journal_note(boot) + _tail(found, 100) if boot.available else NO_RESULT)
     command("USB (lsusb)", ("lsusb",))
     command("Звуковые карты", ("cat", "/proc/asound/cards"))
     modem = snapshot.get("modem")

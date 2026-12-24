@@ -1,3 +1,11 @@
+spacewar-center (0.3.1) unstable; urgency=medium
+
+  * Find tools in /usr/sbin, such as iw, so Wi-Fi details are not empty.
+  * Say in every journal section of the report when the journal is limited.
+  * Depend on adwaita-icon-theme for the icons.
+
+ -- Debian-Spacewar Project <stanislavdev987@users.noreply.github.com>  Thu, 24 Dec 2026 07:45:00 +0000
+
 spacewar-center (0.3.0) unstable; urgency=medium
 
   * Show whether the root ext4 volume went read-only, and its error count.

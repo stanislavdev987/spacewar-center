@@ -32,6 +32,14 @@ class ReportTests(unittest.TestCase):
         for secret in ("Home network", "89991234567", "000000000000000", "70000000000"):
             self.assertNotIn(secret, text)
 
+    def test_limited_journal_is_said_in_topic_sections_too(self):
+        def limited(args, timeout=0):
+            return CommandResult(tuple(args), error="No journal files were opened due to insufficient permissions.",
+                                 returncode=1)
+        text = report.build_report(synthetic_snapshot(), run=limited)
+        section = text.split("## Журнал модема и звонков\n")[1]
+        self.assertTrue(section.startswith("Системный журнал виден не полностью"))
+
     def test_free_text_redaction_keeps_units_and_usb_numbers(self):
         self.assertNotIn("name@example.org", redact_text("account name@example.org added"))
         for line in ("Started user@1000.service - User Manager", "getty@tty1.service: failed",

@@ -8,7 +8,7 @@ Rules-Requires-Root: no
 
 Package: center-spacewar
 Architecture: all
-Depends: python3, python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1
+Depends: python3, python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, adwaita-icon-theme
 Recommends: spacewar-hardware, modemmanager, usbutils, iw
 Description: read-only hardware center for Nothing Phone (1)
  Spacewar Центр is a native GTK 4/libadwaita read-only dashboard for

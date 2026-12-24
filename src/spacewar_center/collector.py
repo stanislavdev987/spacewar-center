@@ -48,9 +48,17 @@ class CommandResult:
         return UNAVAILABLE
 
 
+# Debian keeps tools such as iw here, outside an ordinary user's PATH.
+SBIN = "/usr/sbin:/sbin"
+
+
+def find_program(program: str) -> str | None:
+    return shutil.which(program) or shutil.which(program, path=SBIN)
+
+
 def command_available(program: str) -> bool:
     """Return whether *program* can be executed without invoking a shell."""
-    return shutil.which(program) is not None
+    return find_program(program) is not None
 
 
 def run_command(args: Sequence[str], timeout: float = 6.0) -> CommandResult:
@@ -62,11 +70,12 @@ def run_command(args: Sequence[str], timeout: float = 6.0) -> CommandResult:
     argv = tuple(str(arg) for arg in args)
     if not argv or not argv[0]:
         return CommandResult(argv, error=UNAVAILABLE, available=False)
-    if not command_available(argv[0]):
+    program = find_program(argv[0])
+    if program is None:
         return CommandResult(argv, error=UNAVAILABLE, available=False)
     try:
         completed = subprocess.run(
-            list(argv),
+            [program, *argv[1:]],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
