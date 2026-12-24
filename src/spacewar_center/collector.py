@@ -125,31 +125,53 @@ def read_text(path: str | Path, limit: int = 256_000) -> str:
         return ""
 
 
+# A quoted value may itself hold quotes ('Stas's Home'), so it ends at the last
+# quote that is not followed by a letter; an unclosed one runs to the line's end.
+_QUOTED = r"""'[^\n]*'(?!\w)|"[^\n]*"(?!\w)|['"][^\n]*"""
+
+
 def _replace_key_value(text: str) -> str:
     """Replace labelled private values while preserving labels."""
     sensitive = (
         r"imei|imsi|iccid|msisdn|phone(?:\s*number)?|telephone|mobile\s*number|"
         r"mac(?:\s*address)?|bssid|ip(?:v4|v6)?(?:\s*address)?|serial(?:[_\s]*number)?|"
-        r"ssid|essid|wifi(?:\s*name)?|network(?:\s*name)?|token|password|secret|"
-        r"authorization|bearer|own"
+        r"(?:[a-z]+_)?(?:token|password|secret|api_?key)|authorization|bearer|own"
     )
     pattern = re.compile(
-        rf"(?i)(\b(?:{sensitive})\b\s*(?:[:=]|=>)\s*)"
-        r"(\"[^\"]*\"|'[^']*'|Bearer\s+[^\s,;\]\)]+|[^\s,;\]\)]+)"
+        rf"(?i)(\b(?:{sensitive})\b[\"']?\s*(?:[:=]|=>)\s*)"
+        rf"(?!<скрыто>)({_QUOTED}|Bearer\s+[^\s,;\]\)]+|[^\s,;\]\)]+)"
     )
     return pattern.sub(r"\1<скрыто>", text)
 
 
+def _replace_names(text: str) -> str:
+    """Hide network, device and host names, which may contain spaces."""
+    rules = (
+        # SSID and access points: quoted, or everything up to a comma.
+        rf"(?i)((?<!\w)['\"]?(?:e?ssid|access[ \t]+point)['\"]?(?:[ \t]+value)?(?:[ \t]*(?:=>|[:=])[ \t]*|[ \t]+))"
+        rf"({_QUOTED}|[^,;\n]+)",
+        rf"(?i)(\b(?:wi-?fi(?:[ \t]*name)?|network(?:[ \t]*name)?|device[ \t]+name)[ \t]*(?:=>|[:=])[ \t]*)"
+        rf"({_QUOTED}|[^,;\n]+)",
+        # NetworkManager quotes connection names.
+        rf"(?i)(\b(?:connection|policy:[ \t]*set|\bname=)[ \t]*)({_QUOTED})",
+        r"(system-connections/)([^\n]*?(?=\.nmconnection))",
+        # Bluetooth: "Connected device Stas AirPods Pro".
+        r"(?i)(\b(?:connected|disconnected|paired)[ \t]+device\b:?[ \t]+)([^\n]+)",
+        r"(?i)(\bhost[ \t]?name\b(?:[ \t]+(?:set|changed|updated))?(?:[ \t]+(?:to|is|from)\b|[ \t]*[:=])[ \t]*)([^\n]+)",
+    )
+    for rule in rules:
+        text = re.sub(rule, r"\1<скрыто>", text)
+    return text
+
+
 def redact_text(value: str) -> str:
     """Remove identifiers from both displayed diagnostics and saved logs."""
-    text = _replace_key_value(str(value))
-    # ModemManager has several forms which are not key=value pairs.
-    text = re.sub(
-        r"(?i)(['\"]?ssid['\"]?\s+value\s+|access\s+point\s+|(?<!\w)ssid\s+)"
-        r"(['\"][^'\"]*['\"]|[^\s,;\]\)]+)",
-        r"\1<скрыто>",
-        text,
-    )
+    text = str(value)
+    # Credentials inside addresses: https://user:pass@host and ?access_token=...
+    text = re.sub(r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s'\"/]+@", r"\1<скрыто>@", text)
+    text = re.sub(r"(?i)([?&#][\w.-]*(?:token|key|secret|password|passwd|pwd|auth|signature|sig|code|session)[\w.-]*=)"
+                  r"[^&\s'\"#]+", r"\1<скрыто>", text)
+    text = _replace_key_value(_replace_names(text))
     text = re.sub(
         r"(?i)(device\s+id(?:\s*[:=]\s*|\s+))([^\s,;\]\)]+)",
         r"\1<скрыто>",
@@ -162,12 +184,16 @@ def redact_text(value: str) -> str:
     text = re.sub(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])", "<скрыто>", text)
     text = re.sub(r"(?i)(?<![0-9a-f])(?:[0-9a-f]{1,4}:){1,7}:[0-9a-f:]*(?![0-9a-f])", "<скрыто>", text)
     text = re.sub(r"(?i)(?<![0-9a-f])(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}(?![0-9a-f])", "<скрыто>", text)
+    # The same addresses in the underscore form of PipeWire and BlueZ names.
+    text = re.sub(r"(?i)(?<![0-9a-f])(?:[0-9a-f]{2}_){5}[0-9a-f]{2}(?![0-9a-f])", "<скрыто>", text)
+    text = re.sub(r"(\bDevice[ \t]+<скрыто>[ \t]+)[^\n]+", r"\1<скрыто>", text)
+    # Russian numbers without "+": 79161234567, 8 (916) 123-45-67.
+    text = re.sub(r"(?<![\w.])[78][ -]?\(?\d{3}\)?[ -]?\d{3}[ -]?\d{2}[ -]?\d{2}(?!\w)", "<скрыто>", text)
     # Long numeric identifiers cover IMEI/IMSI/ICCID; own: handles shorter numbers.
     text = re.sub(r"(?<!\d)\d{14,20}(?!\d)", "<скрыто>", text)
     text = re.sub(r"(?<!\w)\+\d[\d ()-]{7,}\d(?!\w)", "<скрыто>", text)
     text = re.sub(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+", "Bearer <скрыто>", text)
     text = re.sub(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b", "<скрыто>", text)
-    text = re.sub(r"(?i)(\b(?:connection|policy: set)\s+)('[^'\n]*'|\"[^\"\n]*\")", r"\1<скрыто>", text)
     text = re.sub(r"(?i)(\b(?:number\b\W{0,3}|tel:))\+?\d{7,}", r"\1<скрыто>", text)
     # E-mail addresses, but not systemd units such as user@1000.service.
     text = re.sub(r"[\w.+-]+@[A-Za-z][\w-]*(?:\.[\w-]+)*\.(?!(?:service|socket|slice|scope|timer|mount|target|device|path)\b)"

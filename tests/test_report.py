@@ -47,6 +47,48 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(redact_text(line), line)
 
 
+class LeakTests(unittest.TestCase):
+    """Cases found in the review of PR 2."""
+
+    def assert_hidden(self, line, *secrets):
+        redacted = redact_text(line)
+        for secret in secrets:
+            self.assertNotIn(secret, redacted, redacted)
+        self.assertIn("<скрыто>", redacted)
+        return redacted
+
+    def test_ssid_with_an_apostrophe(self):
+        self.assert_hidden("Trying to associate (SSID='Stas's Home' freq=5180 MHz)", "Stas", "Home")
+        self.assertTrue(self.assert_hidden("SSID='Stas's Home' freq=5180", "s Home").endswith("freq=5180"))
+        self.assert_hidden("SSID='Stas' Home'", "Home")
+        self.assert_hidden("SSID='Stas's Ho", "Stas", "Ho")
+        self.assert_hidden("SSID=Stas Home, id=1", "Home")
+        self.assert_hidden("NetworkManager: starting connection 'Stas's Home' (uuid 1)", "Stas", "Home")
+
+    def test_bluetooth_device_name(self):
+        for line in ("bluetoothd: Connected device Stas AirPods Pro", "Disconnected device: Stas AirPods Pro",
+                     "[NEW] Device AA:BB:CC:DD:EE:FF Stas AirPods Pro"):
+            self.assert_hidden(line, "Stas", "AirPods")
+
+    def test_hostname(self):
+        for line in ("systemd[1]: Hostname set to <stas-phone>.", "Host name is stas-phone.local.",
+                     "set hostname to 'stas-phone' (from system configuration)", "Static hostname: stas-phone"):
+            self.assert_hidden(line, "stas-phone")
+
+    def test_phone_numbers_without_a_plus(self):
+        for line, secret in (("call from 79161234567", "79161234567"), ("SMS 8 (916) 123-45-67 received", "123-45-67"),
+                             ("dial 89161234567", "89161234567"), ("tel 8-916-123-45-67", "123-45-67")):
+            self.assert_hidden(line, secret)
+        line = "7.2.9-spacewar51101221774 2026-12-23T01:02:03 apt-51515747862 1798015332"
+        self.assertEqual(redact_text(line), line)
+
+    def test_credentials_in_addresses(self):
+        self.assert_hidden("fetch https://user:pass@host/apt failed", "user:pass", "pass@")
+        self.assert_hidden("GET https://host/x?access_token=abc123&page=2", "abc123")
+        self.assertIn("page=2", redact_text("GET /x?access_token=abc123&page=2"))
+        self.assert_hidden("retry access_token=abc123", "abc123")
+
+
 class DiskTests(unittest.TestCase):
     def disk(self, mounts, errors="0"):
         with tempfile.TemporaryDirectory() as directory:
